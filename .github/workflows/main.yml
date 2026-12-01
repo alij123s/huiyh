@@ -1,0 +1,105 @@
+name: Windows RDP Final
+
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Install Chrome Remote Desktop
+        run: |
+          Write-Host "Installing Chrome Remote Desktop... Please wait."
+          try {
+            $installer = "$env:TEMP\chromeremotedesktophost.msi"
+            Invoke-WebRequest -Uri "https://dl.google.com/dl/edgedl/chrome-remote-desktop/chromeremotedesktophost.msi" -OutFile $installer -ErrorAction Stop
+            Write-Host "Download completed. Installing..."
+            Start-Process msiexec.exe -ArgumentList "/i `"$installer`" /qn /norestart" -Wait -NoNewWindow
+            Write-Host "Installation Finished."
+            Start-Sleep -Seconds 15
+          } catch {
+            Write-Host "ERROR: Installation failed - $_"
+            exit 1
+          }
+
+      - name: Verify Installation
+        run: |
+          $chromePath = "C:\Program Files (x86)\Google\Chrome Remote Desktop"
+          $altPath = "C:\Program Files\Google\Chrome Remote Desktop"
+          
+          if (Test-Path $chromePath) {
+            Write-Host "Chrome Remote Desktop found at: $chromePath"
+          } elseif (Test-Path $altPath) {
+            Write-Host "Chrome Remote Desktop found at: $altPath"
+          } else {
+            Write-Host "ERROR: Chrome Remote Desktop not found!"
+            exit 1
+          }
+
+      - name: Start RDP Host
+        run: |
+          Write-Host "Starting Chrome Remote Desktop..."
+          try {
+            $command = '${{ secrets.CHROME_REMOTE_DESKTOP_CODE }}'
+            
+            if ([string]::IsNullOrWhiteSpace($command)) {
+              Write-Host "ERROR: Secret is empty!"
+              exit 1
+            }
+            
+            # Add PIN parameter to avoid interactive prompt
+            $pin = "123456"
+            $command = $command.TrimEnd()
+            
+            # Check if command already has --pin parameter
+            if ($command -notmatch '--pin=') {
+              $command = "$command --pin=$pin"
+            }
+            
+            Write-Host "Executing command with PIN..."
+            Invoke-Expression $command
+            
+            Start-Sleep -Seconds 10
+            
+            $process = Get-Process -Name "remoting_host" -ErrorAction SilentlyContinue
+            if ($process) {
+              Write-Host "SUCCESS: Chrome Remote Desktop is running!"
+            } else {
+              Write-Host "WARNING: Could not verify process"
+            }
+            
+          } catch {
+            Write-Host "ERROR: Failed to start - $_"
+            exit 1
+          }
+
+      - name: Keep Alive
+        run: |
+          Write-Host "========================================="
+          Write-Host "   RDP IS ONLINE!"
+          Write-Host "========================================="
+          Write-Host "Connect via Chrome Remote Desktop"
+          Write-Host "Session will stay alive for 6 hours"
+          Write-Host "========================================="
+          
+          $endTime = (Get-Date).AddHours(6)
+          $counter = 0
+          
+          while ((Get-Date) -lt $endTime) {
+            $remaining = $endTime - (Get-Date)
+            $counter++
+            
+            if ($counter % 60 -eq 0) {
+              Write-Host "Still alive... Time remaining: $($remaining.Hours)h $($remaining.Minutes)m"
+              
+              $process = Get-Process -Name "remoting_host" -ErrorAction SilentlyContinue
+              if (-not $process) {
+                Write-Host "WARNING: RDP process not found!"
+              }
+            }
+            
+            Start-Sleep -Seconds 60
+          }
+          
+          Write-Host "Session timeout reached. Goodbye!"
